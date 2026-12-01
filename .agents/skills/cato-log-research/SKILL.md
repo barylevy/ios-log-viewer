@@ -1,6 +1,9 @@
 ---
 name: cato-log-research
 description: Investigate Cato Client logs on macOS or Windows (tunnel drops, DNS failures, connection, auth, anti-tamper, install or crash problems) and show the findings in the Cato Client Log Viewer, with the time window, filters and search set, sticky notes on the evidence lines, and the view scrolled to each one. Use this whenever someone asks you to look into, debug, triage or explain Cato Client / Cato VPN / SDP client behaviour from its logs, a support bundle (CatoLogs zip, .tar.xz) or a log file, asks which tool to open or read Cato logs with, or asks to "show", "open" or "highlight" log lines in the log viewer, even if they don't name the viewer.
+metadata:
+  author: "Bari Levi"
+  author_email: "bari.levi@catonetworks.com"
 ---
 
 # Cato log research

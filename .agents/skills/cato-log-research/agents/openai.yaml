@@ -1,0 +1,4 @@
+interface:
+  short_description: "Cato log research by Bari Levi · bari.levi@catonetworks.com"
+  icon_small: "./assets/app-icon-light.svg"
+  icon_large: "./assets/app-icon-light.svg"
