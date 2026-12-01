@@ -51,6 +51,8 @@ export interface LogFilters {
   searchCaseSensitive: boolean;
 }
 
+export type NoteSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+
 export interface StickyLog {
   id: LogId;
   lineNumber: number;
@@ -60,6 +62,11 @@ export interface StickyLog {
   cleanedMessage: string;
   sourceFile?: string;
   title?: string;
+  /** Longer explanation, e.g. an AI finding. Rendered as plain text. */
+  note?: string;
+  severity?: NoteSeverity;
+  /** Set when the note was injected by a research session rather than added by hand. */
+  author?: 'ai';
 }
 
 /** Preferences belong to the viewer; switching files must not reset them. */

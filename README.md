@@ -68,6 +68,68 @@ React 19, Material UI 9, Tailwind 3, TanStack Table, and React Virtuoso. MUI sup
 
 Dates without a year use the current year. Ambiguous numeric dates are inferred from the file and fall back to day/month/year. Unlabelled legacy macOS process/thread fields retain the existing numeric heuristic; explicit `[t:...]` and `[p:...]` fields are unambiguous. Four contradictory macOS fixture expectations were aligned with adjacent records using that same established field-order heuristic.
 
+## AI research sessions
+
+An AI tool that investigates Cato logs can hand its findings to the viewer as a **research session**: a JSON file with `"format": "cato-log-research"` and `"version": 1`. The session can embed the logs, set the view (time range, filter, search, levels, module, context lines), pin notes to lines, and scroll to a focus line. See [`examples/research-session.example.json`](examples/research-session.example.json).
+
+Open a session by any of these:
+
+- Open or drop the `.json` file in the viewer (also works through the PWA "Open With").
+- Open the viewer with `#research=<base64url of the JSON>`. The fragment never reaches a server, and the viewer removes it after reading. It suits small sessions; embed large logs in a file instead.
+- From a script in the page, call `await window.catoLogViewer.openSession(jsonOrObject)`.
+
+Lines are identified by an **anchor**: `{ source?, file?, line?, timestamp?, contains? }`. The viewer tries, in order: the exact line whose text contains `contains`; the closest timestamp whose text contains it; the first line containing it; and finally the nearest line or time, which it reports as `exact: false`. `source` names a tab: a file name, tab id, or live source key. An ambiguous partial name matches nothing rather than the wrong file.
+
+`await window.catoLogViewer.goto({ anchor, select?, highlight? })` scrolls to a line and returns where it landed, for example `{ ok: true, line, timestamp, match, exact, visible }`. A line hidden by the current filters returns `visible: false`, and the viewer scrolls to the nearest visible line. Failures return `{ ok: false, reason: 'invalid' | 'source-not-found' | 'not-found' }`. `openSession` resolves with `{ ok, notesAdded, warnings, focus }`.
+
+Sessions are untrusted input. They are validated against a whitelist with size limits (`client/src/domain/researchSession.ts`), and unknown fields are rejected. Filters must compile, and embedded log names must be plain `.log`, `.txt`, or `.ips` names. Titles, notes, and summaries render as text. AI notes appear as sticky chips marked **AI**; hover a chip to read its note.
+
+### Sending research from a local AI tool
+
+Once the live-logs service is installed (see [Live logs](#live-logs)), a local tool can push sessions and scroll commands to the viewer. The viewer tab doesn't need to be in Live Log mode. The service forwards each request to the newest viewer tab open in the paired browser and returns the viewer's reply.
+
+```sh
+node scripts/cato-logview.js status
+node scripts/cato-logview.js open findings.json            # or - for stdin
+node scripts/cato-logview.js open --log CatoClient.log --title "Tunnel drops"
+node scripts/cato-logview.js goto --source CatoClient.log --time 2026-11-18T10:02:13.441 --contains "keepalive timeout" --select
+```
+
+`cato-logview` needs Node 18+ and nothing else. It is also served at `/cato-logview.js` on the viewer origin. `open` launches the viewer in the default browser if no tab is listening (`--viewer-url` points it at a dev viewer, and `--no-launch` turns this off). `--log` embeds the text of `.log`/`.txt`/`.ips` files; the CLI reads them, and the service never takes a path. It prints the viewer's JSON reply and exits 0 on success, 1 when the viewer reports a failure, and 2 for usage or connection errors.
+
+Without Node, call the service directly:
+
+```sh
+curl -s -X POST http://127.0.0.1:4000/agent/session \
+  -H "X-Agent-Token: $(cat ~/.cato-log-viewer/agent-token)" \
+  -H 'Content-Type: application/json' --data-binary @findings.json
+curl -s -X POST http://127.0.0.1:4000/agent/command \
+  -H "X-Agent-Token: $(cat ~/.cato-log-viewer/agent-token)" \
+  -H 'Content-Type: application/json' -d '{"action":"goto","anchor":{"line":42}}'
+```
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `GET /agent/status` | none | `{ ok, version, viewers }` |
+| `POST /agent/session` | a session, at most 16 MB | `openSession` result |
+| `POST /agent/command` | `{ "action": "goto", "anchor": {...}, "select"?, "highlight"? }`, at most 64 KB | `goto` result |
+
+Errors: `401` wrong or missing agent token; `403` the request has an `Origin` header (web pages are refused); `409` no viewer tab is listening (`reason: "no-viewer"`); `413` body too large; `504` the viewer did not answer within 60 s (sessions) or 15 s (commands).
+
+**Agent token.** Requests need the token in `~/.cato-log-viewer/agent-token`. It is readable only by the user and is separate from the browser pairing tokens. The macOS installer creates it as the user and keeps it across reinstalls. On Windows, the server creates it on first start. Existing installs get it by running **Reinstall / Update** once. Uninstalling removes it. Any program running as the user can read the token and put text in the viewer. That gives it nothing it couldn't already do: requests only display text, and the service never reads a path or runs a command because of one.
+
+**How the viewer listens.** A browser that has a pairing token keeps a `cato-research` WebSocket open to the service. It retries with backoff up to once a minute, and immediately when the tab becomes visible. That socket receives no log stream, only `{ type: 'agent', id, action, payloadText | payload }` requests, and it answers with `{ type: 'agent-result', id, result }`. Browsers that were never paired don't contact localhost.
+
+For development, `CATO_LIVE_LOGS_PORT` moves the Node server, `port=` in the config moves the macOS server, `VITE_LIVE_SERVER_PORT` (dev builds only) moves the viewer, and `CATO_LOGVIEW_PORT` moves the CLI.
+
+### The `cato-log-research` skill
+
+[`.claude/skills/cato-log-research/`](.claude/skills/cato-log-research/SKILL.md) teaches an AI coding agent this whole workflow: where the Cato logs are on macOS and Windows, how to investigate them, how to write a session (anchors, timestamp conversion for each log format, notes, view, focus), how to send it with the bundled `scripts/cato-logview.js`, how to check the viewer's reply, and how to walk the person through each finding with `goto`. When the service isn't available, it falls back to a session file or a `#research=` link.
+
+- Claude Code picks it up from `.claude/skills/`, and Codex from `.agents/skills/`. To use it anywhere, copy or symlink the folder into your agent's user-level skills directory.
+- `scripts/sync-public.js` (run by `predev`/`prebuild`) keeps both skills' copies of the CLI identical to `scripts/cato-logview.js`. Edit only the `scripts/` copy.
+- `evals/` holds test cases: synthetic macOS and Windows incidents with a known root cause, a red herring, and a fake bearer token, plus the checks a good run must pass. They use the layout `claude plugin eval` reads. They need a viewer connected to a relay, so a run sends real sessions.
+
 ## Live logs
 
 Inside the macOS Cato Client, enable Developer mode, choose **Window → Open Log Viewer**, then click **Live Log**. A compatible client exposes `window.webkit.messageHandlers.clientLiveLogs`; the viewer automatically uses that native transport instead of the local service. The client and its installed privileged helper must both include the native live-log API, and this frontend version must be deployed to the hosted viewer.

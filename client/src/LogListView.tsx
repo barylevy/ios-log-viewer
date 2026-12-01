@@ -1188,7 +1188,10 @@ const LogListView = ({
   // ===== STICKY LOG SCROLL LISTENER =====
   useEffect(() => {
     const handleScrollToLog = (event: WindowEventMap['scrollToLogIndex']) => {
-      const { index, logId, shouldHighlight } = event.detail;
+      const { logId, shouldHighlight } = event.detail;
+      // The sender indexes the filtered list; this list also drops header rows, so prefer the id.
+      const byId = logId != null ? flatLogs.findIndex((log) => log.id === logId) : -1;
+      const index = byId >= 0 ? byId : event.detail.index;
 
       if (virtuosoRef.current && index >= 0) {
         virtuosoRef.current.scrollToIndex({
@@ -1208,7 +1211,7 @@ const LogListView = ({
 
     window.addEventListener('scrollToLogIndex', handleScrollToLog);
     return () => window.removeEventListener('scrollToLogIndex', handleScrollToLog);
-  }, [highlightLog]);
+  }, [highlightLog, flatLogs]);
 
   const setRangeFilter = (kind: RangeBoundary, log: LogRecord) => {
     const isRow = kind === 'rowFrom' || kind === 'rowTo';

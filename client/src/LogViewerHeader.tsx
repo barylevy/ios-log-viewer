@@ -55,6 +55,8 @@ interface Props {
   isLiveChecking?: boolean;
   onLiveToggle: () => void;
   onOpenLiveSettings: () => void;
+  /** Open an AI research session (.json). */
+  onOpenResearchFile: (file: File) => void;
 }
 
 const LogViewerHeader = ({
@@ -76,6 +78,7 @@ const LogViewerHeader = ({
   isLiveChecking = false,
   onLiveToggle,
   onOpenLiveSettings,
+  onOpenResearchFile,
 }: Props) => {
   const [rememberSessions, setRememberSessions] = useState(isSessionPersistenceEnabled);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,9 +121,16 @@ const LogViewerHeader = ({
   };
 
   const handleFilesSelected = async (event: ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(event.target.files || []);
+    let picked = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!picked.length) return;
+    const sessionFile = picked.find((file) => /\.json$/i.test(file.name));
+    if (sessionFile) {
+      picked = picked.filter((file) => file !== sessionFile);
+    }
+    if (!picked.length) {
+      if (sessionFile) onOpenResearchFile(sessionFile);
+      return;
+    }
 
     onPrepareFilesStart();
     try {
@@ -143,6 +153,7 @@ const LogViewerHeader = ({
     } finally {
       onPrepareFilesEnd();
     }
+    if (sessionFile) onOpenResearchFile(sessionFile);
   };
 
   const handleDirectorySelected = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -461,7 +472,7 @@ const LogViewerHeader = ({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".txt,.log,.ips,.zip,.xz,.txz"
+        accept=".txt,.log,.ips,.zip,.xz,.txz,.json"
         onChange={handleFilesSelected}
         style={{ display: 'none' }}
       />

@@ -18,6 +18,13 @@
  *
  * The client connects to ws://localhost:4000
  *
+ * AI research relay (see README "AI research sessions"): a local tool such as
+ * scripts/cato-logview.js POSTs a research session or a goto command to
+ * /agent/*, authenticated by the agent token in ~/.cato-log-viewer/agent-token.
+ * The server forwards it to the most recently connected viewer tab on its
+ * 'cato-research' WebSocket and returns the viewer's reply. It forwards text
+ * only: nothing in an agent request is used as a path or a command.
+ *
  * NOTE: this file is downloaded standalone by the in-app setup command, so it
  * must stay dependency-free apart from `ws`. It is also mirrored to
  * client/public/live-logs-server.js by scripts/sync-public.js — run that after
@@ -31,7 +38,8 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { randomBytes, timingSafeEqual } = require('crypto');
 
-const PORT = 4000;
+// CATO_LIVE_LOGS_PORT is for development and tests; installs always use 4000.
+const PORT = /^\d{4,5}$/.test(process.env.CATO_LIVE_LOGS_PORT || '') ? Number(process.env.CATO_LIVE_LOGS_PORT) : 4000;
 const POLL_MS = 1000; // how often to check for new bytes
 
 // Access is limited to exact viewer origins and pairing tokens. The installer
@@ -71,6 +79,31 @@ const ALLOWED_ORIGINS = new Set([
   ]),
 ]);
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+
+// ─── AI research relay settings ──────────────────────────────────────────────
+const AGENT_TOKEN_FILE = path.join(os.homedir(), '.cato-log-viewer', 'agent-token');
+const MAX_SESSION_BYTES = 16 * 1024 * 1024;
+const MAX_COMMAND_BYTES = 64 * 1024;
+const SESSION_TIMEOUT_MS = 60 * 1000;
+const COMMAND_TIMEOUT_MS = 15 * 1000;
+const AGENT_COMMANDS = new Set(['goto']);
+
+/**
+ * The agent token local tools use for /agent/*. Kept in a file only this user
+ * can read; created on first start. Separate from the browser pairing tokens,
+ * which never leave the browser and the installer.
+ */
+function loadOrCreateAgentToken(file = AGENT_TOKEN_FILE) {
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (TOKEN_PATTERN.test(existing)) return existing;
+  } catch { /* create it */ }
+  const token = randomBytes(24).toString('hex');
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, `${token}\n`, { mode: 0o600 });
+  return token;
+}
+let AGENT_TOKEN = null; // set by start(); tests pass their own
 
 function isAllowedOrigin(origin, allowedOrigins = ALLOWED_ORIGINS) {
   return typeof origin === 'string' && allowedOrigins.has(origin);
@@ -442,24 +475,132 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-/** Collect a JSON request body (capped, so a stray large POST can't blow up). */
-function readJsonBody(req, cb) {
-  let body = '';
+/** Collect a request body as UTF-8 text, capped at `limit` bytes. */
+function readTextBody(req, limit, cb) {
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > limit) {
+    req.resume();
+    return cb(Object.assign(new Error('Request body too large'), { status: 413 }));
+  }
+  const chunks = [];
+  let size = 0;
   let tooLarge = false;
   req.on('data', chunk => {
     if (tooLarge) return;
-    body += chunk;
-    if (body.length > 64 * 1024) { tooLarge = true; }
+    size += chunk.length;
+    if (size > limit) { tooLarge = true; chunks.length = 0; return; }
+    chunks.push(chunk);
   });
   req.on('end', () => {
-    if (tooLarge) return cb(new Error('Request body too large'));
-    try { cb(null, body ? JSON.parse(body) : {}); } catch { cb(new Error('Invalid JSON body')); }
+    if (tooLarge) return cb(Object.assign(new Error('Request body too large'), { status: 413 }));
+    try {
+      cb(null, new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    } catch {
+      cb(Object.assign(new Error('Request body is not UTF-8 text'), { status: 400 }));
+    }
   });
   req.on('error', err => cb(err));
 }
 
+/** Collect a JSON request body (capped, so a stray large POST can't blow up). */
+function readJsonBody(req, cb, limit = 64 * 1024) {
+  readTextBody(req, limit, (err, text) => {
+    if (err) return cb(err);
+    try { cb(null, text ? JSON.parse(text) : {}); } catch { cb(new Error('Invalid JSON body')); }
+  });
+}
+
+// ─── AI research relay ────────────────────────────────────────────────────────
+const pendingReplies = new Map(); // id -> { viewer, finish }
+let viewerSequence = 0;
+
+function researchViewers(clients = wss ? wss.clients : []) {
+  return [...clients].filter(client => client.research && client.readyState === 1);
+}
+
+/**
+ * Send one request to the newest viewer tab and resolve with its reply.
+ * @returns {Promise<{status: number, body: object}>}
+ */
+function relayToViewer(action, fields, timeoutMs, clients) {
+  const viewers = researchViewers(clients);
+  if (!viewers.length) {
+    return Promise.resolve({ status: 409, body: { ok: false, reason: 'no-viewer',
+      error: 'No viewer is connected. Open the log viewer in the browser paired with this service.' } });
+  }
+  const viewer = viewers.reduce((newest, client) => (client.sequence > newest.sequence ? client : newest));
+  const id = randomBytes(12).toString('hex');
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(504, { ok: false, reason: 'timeout', error: 'The viewer did not answer in time.' }), timeoutMs);
+    function finish(status, body) {
+      clearTimeout(timer);
+      pendingReplies.delete(id);
+      resolve({ status, body });
+    }
+    pendingReplies.set(id, { viewer, finish });
+    viewer.send(JSON.stringify({ type: 'agent', id, action, ...fields }));
+  });
+}
+
+/** A viewer's answer to a relayed request; anything else on the socket is ignored. */
+function handleViewerMessage(viewer, data) {
+  if (data.length > 64 * 1024) return;
+  let message;
+  try { message = JSON.parse(String(data)); } catch { return; }
+  if (!message || message.type !== 'agent-result' || typeof message.id !== 'string') return;
+  const entry = pendingReplies.get(message.id);
+  if (!entry || entry.viewer !== viewer) return;
+  const result = message.result;
+  entry.finish(200, result && typeof result === 'object' && !Array.isArray(result)
+    ? result : { ok: false, error: 'The viewer sent an invalid reply.' });
+}
+
+function failPendingFor(viewer) {
+  for (const entry of pendingReplies.values()) {
+    if (entry.viewer === viewer) entry.finish(502, { ok: false, reason: 'viewer-closed', error: 'The viewer closed before answering.' });
+  }
+}
+
+/**
+ * /agent/* for local tools. Browsers always send Origin on these requests, so
+ * requiring its absence keeps web pages out even if one learned the token.
+ */
+function handleAgentRequest(req, res, route, agentToken = AGENT_TOKEN, clients = undefined) {
+  if (req.headers.origin !== undefined) return sendJson(res, 403, { ok: false, error: 'Agent requests are not accepted from web pages.' });
+  if (!agentToken || !tokenMatches(req.headers['x-agent-token'], agentToken)) {
+    return sendJson(res, 401, { ok: false, error: `Missing or wrong X-Agent-Token. It is in ${AGENT_TOKEN_FILE}.` });
+  }
+  if (route === '/agent/status' && req.method === 'GET') {
+    return sendJson(res, 200, { ok: true, version: 1, viewers: researchViewers(clients).length });
+  }
+  if (req.method !== 'POST' || (route !== '/agent/session' && route !== '/agent/command')) {
+    return sendJson(res, 404, { ok: false, error: 'Unknown agent route.' });
+  }
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+    return sendJson(res, 415, { ok: false, error: 'Send Content-Type: application/json.' });
+  }
+  const reply = ({ status, body }) => sendJson(res, status, body);
+  if (route === '/agent/session') {
+    // Forwarded as text: the viewer parses and validates it.
+    return readTextBody(req, MAX_SESSION_BYTES, (err, text) => {
+      if (err) return sendJson(res, err.status || 400, { ok: false, error: err.message });
+      relayToViewer('openSession', { payloadText: text }, SESSION_TIMEOUT_MS, clients).then(reply);
+    });
+  }
+  return readJsonBody(req, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, error: err.message });
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !AGENT_COMMANDS.has(body.action)) {
+      return sendJson(res, 400, { ok: false, error: `action must be one of: ${[...AGENT_COMMANDS].join(', ')}.` });
+    }
+    const { action, ...payload } = body;
+    relayToViewer(action, { payload }, COMMAND_TIMEOUT_MS, clients).then(reply);
+  }, MAX_COMMAND_BYTES);
+}
+
 function handleRequest(req, res) {
   if (!isLoopbackHost(req.headers.host)) return sendJson(res, 403, { error: 'Invalid host.' });
+  const route = (req.url || '').split('?')[0];
+  if (route.startsWith('/agent/')) return handleAgentRequest(req, res, route);
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin)) return sendJson(res, 403, { error: 'Viewer origin is not allowed.' });
   if (origin) {
@@ -470,7 +611,6 @@ function handleRequest(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Viewer-Token');
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-  const route = (req.url || '').split('?')[0];
   // Every route, /health included, needs a paired token: an unpaired browser is
   // sent to the install command, which pairs it.
   if (!tokenAllowed(req.headers['x-viewer-token'])) {
@@ -550,7 +690,7 @@ function applyWinLogDir(dir) {
       content: tailLines(state[src.key], INITIAL_TAIL_LINES),
     });
     wss.clients.forEach(client => {
-      if (client.readyState !== WebSocket.OPEN) return;
+      if (client.research || client.readyState !== WebSocket.OPEN) return;
       if (client.bufferedAmount > MAX_BUFFER_BYTES) { client.close(1008, 'Client is too slow. Reconnect to resume.'); return; }
       client.clientOffsets[src.key] = state[src.key].length;
       client.send(msg);
@@ -559,6 +699,15 @@ function applyWinLogDir(dir) {
 }
 
 function handleConnection(ws) {
+  if (ws.protocol === 'cato-research') {
+    // A viewer tab waiting for AI research requests; it receives no log stream.
+    ws.research = true;
+    ws.sequence = ++viewerSequence;
+    ws.on('message', data => handleViewerMessage(ws, data));
+    ws.on('close', () => failPendingFor(ws));
+    ws.on('error', err => console.error('[live-logs] WS error:', err.message));
+    return;
+  }
   console.log('[live-logs] Client connected');
 
   // Offsets mark where each source stands RIGHT NOW, so the polling loop only
@@ -585,7 +734,7 @@ function handleConnection(ws) {
 
 // ─── Polling loop ─────────────────────────────────────────────────────────────
 function poll() {
-  if (wss.clients.size === 0) return; // No clients — skip work
+  if (![...wss.clients].some(client => !client.research)) return; // No log clients — skip work
 
   for (const src of SOURCES) {
     const prev = state[src.key];
@@ -604,7 +753,7 @@ function poll() {
     state[src.key] = curr;
 
     wss.clients.forEach(client => {
-      if (client.readyState !== WebSocket.OPEN) return;
+      if (client.research || client.readyState !== WebSocket.OPEN) return;
       if (client.bufferedAmount > MAX_BUFFER_BYTES) { client.close(1008, 'Client is too slow. Reconnect to resume.'); return; }
 
       const clientOffset = client.clientOffsets[src.key] ?? 0;
@@ -629,6 +778,11 @@ function poll() {
 // ─── Start ────────────────────────────────────────────────────────────────────
 function start() {
   WebSocket = require('ws');
+  try {
+    AGENT_TOKEN = loadOrCreateAgentToken();
+  } catch (error) {
+    console.error(`[live-logs] AI research relay disabled: cannot write ${AGENT_TOKEN_FILE}: ${error.message}`);
+  }
 
   console.log('[live-logs] Initialising sources...');
   init();
@@ -637,7 +791,8 @@ function start() {
   wss = new WebSocket.Server({
     server, maxPayload: 64 * 1024,
     verifyClient: ({ req }) => websocketAuthorized(req),
-    handleProtocols: protocols => protocols.has('cato-logs') ? 'cato-logs' : false,
+    handleProtocols: protocols => protocols.has('cato-logs') ? 'cato-logs'
+      : protocols.has('cato-research') ? 'cato-research' : false,
   });
   wss.on('connection', handleConnection);
   setInterval(poll, POLL_MS);
@@ -679,6 +834,7 @@ function start() {
     if (VIEWER_TOKEN) console.log(`[live-logs] Pairing token: ${VIEWER_TOKEN}`);
     console.log(`[live-logs] Paired viewers: ${VIEWER_TOKENS.length}`);
     console.log(`[live-logs] Allowed viewer origins: ${[...ALLOWED_ORIGINS].join(', ')}`);
+    if (AGENT_TOKEN) console.log(`[live-logs] AI research relay: agent token in ${AGENT_TOKEN_FILE}`);
     console.log('[live-logs] Press Ctrl-C to stop.\n');
   });
 }
@@ -698,6 +854,7 @@ if (require.main === module) start();
 
 module.exports = {
   isAllowedOrigin, tokenMatches, tokenAllowed, storedPairing, isLoopbackHost, websocketAuthorized, handleRequest, boundLogText,
+  loadOrCreateAgentToken, handleAgentRequest, handleViewerMessage, failPendingFor, MAX_SESSION_BYTES,
   WIN_LOG_PATTERN,
   WIN_ANTITAMPER_SUBDIRS,
   WIN_ANTITAMPER_PATTERN,

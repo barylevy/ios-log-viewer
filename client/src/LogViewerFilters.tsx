@@ -700,7 +700,7 @@ const LogViewerFilters = ({
                   <ButtonBase
                     onClick={() => onScrollToLog(sticky.lineNumber, sticky.sourceFile)}
                     onDoubleClick={() => handleStickyDoubleClick(sticky)}
-                    title={`${sticky.sourceFile ? `[${sticky.sourceFile}] ` : ''}Line ${sticky.lineNumber}${sticky.title ? ` - ${sticky.title}` : ''}\nDouble-click to edit title`}
+                    title={`${sticky.sourceFile ? `[${sticky.sourceFile}] ` : ''}Line ${sticky.lineNumber}${sticky.title ? ` - ${sticky.title}` : ''}${sticky.author === 'ai' ? `\nAI note${sticky.severity ? ` (${sticky.severity})` : ''}` : ''}${sticky.note ? `\n\n${sticky.note}` : ''}\n\nDouble-click to edit title`}
                     sx={{
                       px: 0.75,
                       py: 0.5,
@@ -709,6 +709,23 @@ const LogViewerFilters = ({
                       '&.Mui-focusVisible': { outline: '2px solid currentColor' },
                     }}
                   >
+                    {sticky.author === 'ai' && (
+                      <Box
+                        component="span"
+                        aria-label="AI note"
+                        sx={{
+                          mr: 0.5,
+                          px: 0.375,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          lineHeight: 1.4,
+                          border: '1px solid currentColor',
+                          borderRadius: 0.5,
+                        }}
+                      >
+                        AI
+                      </Box>
+                    )}
                     {sticky.title || `#${sticky.lineNumber}`}
                   </ButtonBase>
                 )}

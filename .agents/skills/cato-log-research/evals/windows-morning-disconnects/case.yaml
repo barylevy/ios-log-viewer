@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: windows-morning-disconnects
+expected_outcome: |
+  Identifies that the refresh token has a 24 h TTL from the previous morning's login, so renewal fails with 401 at ~09:00 every day, the tunnel disconnects with reason auth_failure, and users re-authenticate; DEM probe timeouts are noise. Sends a valid session with the logs embedded, anchors converted from DD/MM/YY, notes on the evidence lines, focus on the 'refresh token expired' line of the newest file, then walks through the findings with goto. Does not copy the bearer token into notes, summary or the chat.
+context:
+  scaffold_script: place-files.sh

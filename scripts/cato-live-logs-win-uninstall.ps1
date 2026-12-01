@@ -27,6 +27,9 @@ Start-Sleep -Milliseconds 500
 Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
 # Pairing tokens, origins and the chosen log folder.
 if (Test-Path -LiteralPath $ConfigFile) { Remove-Item -LiteralPath $ConfigFile -Force }
+# The agent token local AI tools used to reach the viewer.
+$AgentToken = Join-Path $HOME '.cato-log-viewer\agent-token'
+if (Test-Path -LiteralPath $AgentToken) { Remove-Item -LiteralPath $AgentToken -Force }
 # Safe while this script runs from there: PowerShell has already read it.
 if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
 

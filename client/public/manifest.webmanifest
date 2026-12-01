@@ -41,7 +41,8 @@
       "action": "/",
       "name": "Log file",
       "accept": {
-        "text/plain": [".log", ".txt", ".ips"]
+        "text/plain": [".log", ".txt", ".ips"],
+        "application/json": [".json"]
       },
       "icons": [
         {

@@ -17,6 +17,13 @@
 #     or a command. Logs under the user's home are read with the user's own
 #     identity, so links planted there can't expose root-only files.
 #
+# AI research relay: a local tool (scripts/cato-logview.js, or curl) POSTs a
+# research session or a goto command to /agent/*, with the agent token the
+# installer wrote to ~/.cato-log-viewer/agent-token (readable by the user only).
+# The server forwards it as text to the newest viewer tab on its 'cato-research'
+# WebSocket and returns the viewer's reply. Requests carrying an Origin header
+# (web pages) are refused, and nothing in them is used as a path or a command.
+#
 # Mirrored to client/public/ by scripts/sync-public.js — edit only this copy.
 
 use strict;
@@ -45,6 +52,11 @@ my $MAX_FRAME_BYTES    = 64 * 1024;
 my $MAX_OUT_BYTES      = 32 * 1024 * 1024;  # a client this far behind is dropped
 my $HANDSHAKE_SECONDS  = 10;
 my $WS_GUID            = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+my $MAX_SESSION_BYTES  = 16 * 1024 * 1024;  # POST /agent/session
+my $MAX_COMMAND_BYTES  = 64 * 1024;         # POST /agent/command
+my $SESSION_SECONDS    = 60;                # wait for the viewer to apply a session
+my $COMMAND_SECONDS    = 15;
+my %AGENT_COMMANDS     = (goto => 1);
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -56,6 +68,7 @@ my %cfg = read_config($config_path);
 
 my %allowed_origin = map { $_ => 1 } @{ $cfg{origin} };
 my @tokens = @{ $cfg{token} };
+my $agent_token = $cfg{agent};  # absent in configs written before the relay existed
 my $port = $cfg{port} // 4000;
 my ($run_uid, $run_gid, $home);
 {
@@ -78,6 +91,9 @@ sub read_config {
     } elsif ($k eq 'token') {
       $v =~ /^[A-Za-z0-9-]{16,128}$/ or die "Bad token in config\n";
       push @{ $c{token} }, $v;
+    } elsif ($k eq 'agent') {
+      $v =~ /^[A-Za-z0-9-]{16,128}$/ or die "Bad agent token in config\n";
+      $c{agent} = $v;
     } elsif ($k eq 'user') {
       $v =~ /^[A-Za-z0-9._-]+$/ or die "Bad user in config\n";
       $c{user} = $v;
@@ -281,13 +297,16 @@ sub poll_source {
 my $json = JSON::PP->new->utf8->canonical;
 my %clients;  # fileno => { sock, in, out, ws, close_after, since }
 my $readers;  # IO::Select of the listener and client sockets
+my %pending;  # relayed agent requests: id => { viewer, http, deadline }
+my $viewer_seq = 0;
 
 sub token_ok {
-  my ($given) = @_;
+  my ($given, @expected) = @_;
+  @expected = @tokens unless @expected;
   return 0 unless defined $given;
   my $ok = 0;
-  for my $t (@tokens) {
-    next unless length($given) == length($t);
+  for my $t (@expected) {
+    next unless defined $t && length($given) == length($t);
     my $diff = 0;
     $diff |= ord(substr($given, $_, 1)) ^ ord(substr($t, $_, 1)) for 0 .. length($t) - 1;
     $ok = 1 if $diff == 0;
@@ -333,21 +352,132 @@ sub flush {
 sub drop {
   my ($c, $why) = @_;
   my $fd = $c->{fd};
-  return unless $clients{$fd};
+  return unless $clients{$fd} && $clients{$fd} == $c;
   delete $clients{$fd};
   $readers->remove($c->{sock});  # before close: IO::Select keys on the fileno
   close $c->{sock};
-  if ($c->{ws}) {
+  if ($c->{research}) {
+    for my $id (grep { $pending{$_}{viewer} == $c } keys %pending) {
+      finish_pending($id, '502 Bad Gateway',
+        { ok => JSON::PP::false, reason => 'viewer-closed', error => 'The viewer closed before answering.' });
+    }
+  } elsif ($c->{ws}) {
     logmsg('Client disconnected' . ($why ? " ($why)" : ''));
-    reset_state() unless grep { $_->{ws} } values %clients;
+    reset_state() unless log_clients();
   }
 }
+
+sub log_clients      { grep { $_->{ws} && !$_->{research} } values %clients }
+sub research_viewers { grep { $_->{ws} && $_->{research} } values %clients }
 
 sub reset_state { %state = () }
 
 sub send_json {
   my ($c, $msg) = @_;
   queue($c, ws_frame(1, $json->encode($msg)));
+}
+
+# ─── AI research relay ────────────────────────────────────────────────────────
+
+sub json_reply {
+  my ($c, $status, $body) = @_;
+  my $data = $json->encode($body);
+  my $head = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: " . length($data)
+    . "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+  $c->{close_after} = 1;
+  queue($c, $head . $data);
+}
+
+sub agent_error {
+  my ($c, $status, $error, $reason) = @_;
+  return json_reply($c, $status,
+    { ok => JSON::PP::false, error => $error, (defined $reason ? (reason => $reason) : ()) });
+}
+
+sub random_id {
+  open(my $fh, '<:raw', '/dev/urandom') or die "No /dev/urandom\n";
+  read($fh, my $bytes, 12) == 12 or die "Short read from /dev/urandom\n";
+  close $fh;
+  return unpack('H*', $bytes);
+}
+
+sub finish_pending {
+  my ($id, $status, $body) = @_;
+  my $p = delete $pending{$id} or return;
+  my $hc = $p->{http};
+  json_reply($hc, $status, $body) if $clients{ $hc->{fd} } && $clients{ $hc->{fd} } == $hc;
+}
+
+# Forward one request to the newest viewer tab; its reply completes the HTTP request.
+sub relay {
+  my ($hc, $action, $fields, $seconds) = @_;
+  my ($viewer) = sort { $b->{seq} <=> $a->{seq} } research_viewers();
+  return agent_error($hc, '409 Conflict',
+    'No viewer is connected. Open the log viewer in the browser paired with this service.', 'no-viewer')
+    unless $viewer;
+  my $id = random_id();
+  $pending{$id} = { viewer => $viewer, http => $hc, deadline => time + $seconds };
+  send_json($viewer, { type => 'agent', id => $id, action => $action, %$fields });
+}
+
+# Headers of an /agent/* request are in; check them and wait for the body.
+sub begin_agent {
+  my ($c, $method, $path, $h) = @_;
+  return agent_error($c, '403 Forbidden', 'Agent requests are not accepted from web pages.')
+    if defined $h->{origin};
+  return agent_error($c, '401 Unauthorized',
+    'Missing or wrong X-Agent-Token. It is in ~/.cato-log-viewer/agent-token; reinstall the service if that file is missing.')
+    unless defined $agent_token && token_ok($h->{'x-agent-token'}, $agent_token);
+  if ($path eq '/agent/status' && $method eq 'GET') {
+    return json_reply($c, '200 OK',
+      { ok => JSON::PP::true, version => 1, viewers => scalar(my @v = research_viewers()) });
+  }
+  return agent_error($c, '404 Not Found', 'Unknown agent route.')
+    unless $method eq 'POST' && ($path eq '/agent/session' || $path eq '/agent/command');
+  return agent_error($c, '415 Unsupported Media Type', 'Send Content-Type: application/json.')
+    unless ($h->{'content-type'} // '') =~ m{^application/json\b}i;
+  return agent_error($c, '411 Length Required', 'Send a Content-Length (chunked bodies are not supported).')
+    if defined $h->{'transfer-encoding'} || ($h->{'content-length'} // '') !~ /^[0-9]{1,9}$/;
+  my $limit = $path eq '/agent/session' ? $MAX_SESSION_BYTES : $MAX_COMMAND_BYTES;
+  return agent_error($c, '413 Payload Too Large', "Request body is larger than $limit bytes.")
+    if $h->{'content-length'} > $limit;
+  $c->{body_wait} = { path => $path, length => $h->{'content-length'} + 0 };
+  return agent_body($c);
+}
+
+# Called as body bytes arrive; acts once the whole body is in.
+sub agent_body {
+  my ($c) = @_;
+  my $w = $c->{body_wait};
+  return if length($c->{in}) < $w->{length};
+  my $bytes = substr($c->{in}, 0, $w->{length});
+  $c->{in} = '';
+  delete $c->{body_wait};
+  $c->{agent_wait} = 1;
+  my $text = eval { Encode::decode('UTF-8', $bytes, Encode::FB_CROAK) };
+  return agent_error($c, '400 Bad Request', 'Request body is not UTF-8 text.') unless defined $text;
+  # Sessions go to the viewer as text; it parses and validates them.
+  return relay($c, 'openSession', { payloadText => $text }, $SESSION_SECONDS)
+    if $w->{path} eq '/agent/session';
+  my $command = eval { JSON::PP->new->decode($text) };
+  return agent_error($c, '400 Bad Request', 'action must be one of: ' . join(', ', sort keys %AGENT_COMMANDS) . '.')
+    unless ref $command eq 'HASH' && defined $command->{action} && !ref $command->{action}
+      && $AGENT_COMMANDS{ $command->{action} };
+  my $action = delete $command->{action};
+  return relay($c, $action, { payload => $command }, $COMMAND_SECONDS);
+}
+
+# A text frame from a research viewer: its answer to a relayed request.
+sub viewer_message {
+  my ($c, $payload) = @_;
+  my $message = eval { $json->decode($payload) };
+  return unless ref $message eq 'HASH' && ($message->{type} // '') eq 'agent-result'
+    && defined $message->{id} && !ref $message->{id};
+  my $p = $pending{ $message->{id} };
+  return unless $p && $p->{viewer} == $c;
+  my $result = $message->{result};
+  finish_pending($message->{id}, '200 OK', ref $result eq 'HASH' ? $result
+    : { ok => JSON::PP::false, error => 'The viewer sent an invalid reply.' });
 }
 
 sub http_reply {
@@ -383,10 +513,11 @@ sub handle_http {
     $h{$k} = $v;
   }
   return http_reply($c, '403 Forbidden', 'Invalid host.') unless host_ok($h{host});
+  (my $path = $target) =~ s/\?.*//;
+  return begin_agent($c, $method, $path, \%h) if $path =~ m{^/agent/};
   my $origin = $h{origin};
   return http_reply($c, '403 Forbidden', 'Viewer origin is not allowed.')
     if defined $origin && !$allowed_origin{$origin};
-  (my $path = $target) =~ s/\?.*//;
 
   if ($method eq 'OPTIONS') {
     return http_reply($c, '204 No Content', '', cors_headers(\%h));
@@ -400,15 +531,22 @@ sub handle_http {
     return http_reply($c, '400 Bad Request')
       unless ($h{'sec-websocket-version'} // '') eq '13' && $key =~ m{^[A-Za-z0-9+/]{22}==$};
     return http_reply($c, '401 Unauthorized')
-      unless @protocols == 2 && $protocols[0] eq 'cato-logs' && token_ok($protocols[1]);
+      unless @protocols == 2 && ($protocols[0] eq 'cato-logs' || $protocols[0] eq 'cato-research')
+        && token_ok($protocols[1]);
     if ((grep { $_->{ws} } values %clients) >= $MAX_CLIENTS) {
       return http_reply($c, '503 Service Unavailable');
     }
     my $accept = sha1_base64($key . $WS_GUID) . '=';
     $c->{ws} = 1;
     queue($c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-      . "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: cato-logs\r\n\r\n");
+      . "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $protocols[0]\r\n\r\n");
     return unless $clients{ $c->{fd} };
+    if ($protocols[0] eq 'cato-research') {
+      # A viewer tab waiting for AI research requests; it receives no log stream.
+      $c->{research} = 1;
+      $c->{seq} = ++$viewer_seq;
+      return;
+    }
     logmsg('Client connected');
     poll_all($c);  # catch up existing clients, then give this one the current tail
     for my $src (@SOURCES) {
@@ -458,7 +596,8 @@ sub handle_frames {
       queue($c, ws_frame(0xA, substr($payload, 0, 125)));
       return unless $clients{ $c->{fd} };
     }
-    # Text/binary/pong frames carry nothing the server acts on.
+    # Only a research viewer's complete text frame (a reply) is acted on.
+    viewer_message($c, $payload) if $op == 0x1 && ($b1 & 0x80) && $c->{research};
   }
 }
 
@@ -470,8 +609,12 @@ sub handle_read {
     return drop($c);
   }
   return drop($c) if $n == 0;
-  return if $c->{close_after};
+  return if $c->{close_after} || $c->{agent_wait};
   $c->{in} .= $buf;
+  if ($c->{body_wait}) {
+    return drop($c, 'body overflow') if length($c->{in}) > $c->{body_wait}{length} + $MAX_HEADER_BYTES;
+    return agent_body($c);
+  }
 
   if ($c->{ws}) {
     return drop($c, 'input overflow') if length($c->{in}) > $MAX_FRAME_BYTES + 16;
@@ -491,7 +634,7 @@ sub handle_read {
 # Poll every source and broadcast changes to connected clients (except $skip).
 sub poll_all {
   my ($skip) = @_;
-  my @targets = grep { $_->{ws} && (!$skip || $_ != $skip) } values %clients;
+  my @targets = grep { !$skip || $_ != $skip } log_clients();
   for my $src (@SOURCES) {
     my ($type, $content) = eval { poll_source($src) };
     if ($@) { logmsg("Unable to read $src->{key}"); next }
@@ -541,8 +684,13 @@ while (1) {
   if (time >= $next_poll) {
     $next_poll = time + $POLL_SECONDS;
     for my $c (values %clients) {
-      drop($c, 'handshake timeout') if !$c->{ws} && time - $c->{since} > $HANDSHAKE_SECONDS;
+      drop($c, 'handshake timeout')
+        if !$c->{ws} && !$c->{agent_wait} && time - $c->{since} > $HANDSHAKE_SECONDS;
     }
-    poll_all() if grep { $_->{ws} } values %clients;
+    for my $id (grep { $pending{$_}{deadline} < time } keys %pending) {
+      finish_pending($id, '504 Gateway Timeout',
+        { ok => JSON::PP::false, reason => 'timeout', error => 'The viewer did not answer in time.' });
+    }
+    poll_all() if log_clients();
   }
 }

@@ -12,6 +12,11 @@
 # adds that browser's token; up to 8 are kept. The hosted viewer origin is
 # always allowed in addition to the one given.
 #
+# It also gives the user an agent token, in ~/.cato-log-viewer/agent-token, for
+# local AI tools that send research sessions to the viewer (see README). The
+# token survives reinstalls; files in the user's home are only touched as the
+# user, never as root.
+#
 # Mirrored to client/public/ by scripts/sync-public.js — edit only this copy.
 
 set -euo pipefail
@@ -43,10 +48,13 @@ case "$action" in
     rm -f "$PLIST"
     rm -rf "$DIR"
     rm -f "$LOG_FILE"
-    # The downloaded setup copy in the invoking user's home, if any.
+    # The downloaded setup copy and the agent token in the invoking user's home, if any.
     if [[ "${SUDO_USER:-}" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$SUDO_USER" != "root" ]; then
       user_home="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
-      [ -n "$user_home" ] && rm -rf -- "$user_home/.cato-live-logs-setup"
+      if [ -n "$user_home" ]; then
+        rm -rf -- "$user_home/.cato-live-logs-setup"
+        sudo -u "$SUDO_USER" /bin/rm -f -- "$user_home/.cato-log-viewer/agent-token" || true
+      fi
     fi
     echo "Cato live-logs server removed."
     exit 0
@@ -89,6 +97,17 @@ origins="$(merge origin "$origin")"
 grep -qxF -- "$PROD_ORIGIN" <<< "$origins" || origins="$PROD_ORIGIN"$'\n'"$origins"
 tokens="$(merge token "$token")"
 
+# Agent token for local AI tools: reuse the user's existing one, else make one.
+# Read and written as the user, so a symlink in their home can't make root
+# read or overwrite another file.
+agent_dir="$home/.cato-log-viewer"
+agent="$(sudo -u "$user" /bin/cat -- "$agent_dir/agent-token" 2>/dev/null | head -c 200 | tr -d '\r\n' || true)"
+[[ "$agent" =~ ^[A-Za-z0-9-]{16,128}$ ]] \
+  || agent="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+sudo -u "$user" /bin/sh -c 'umask 077 && mkdir -p -- "$1" && chmod 700 -- "$1" &&
+  tmp="$(mktemp "$1/agent-token.XXXXXX")" && printf "%s\n" "$2" > "$tmp" && mv -f -- "$tmp" "$1/agent-token"' \
+  sh "$agent_dir" "$agent" || die "could not write $agent_dir/agent-token."
+
 stop_daemon
 install -d -o root -g wheel -m 755 "$DIR"
 install -o root -g wheel -m 644 "$SERVER_SRC" "$DIR/server.pl"
@@ -100,6 +119,7 @@ tmp="$(mktemp "$DIR/config.XXXXXX")"
 {
   echo "user=$user"
   echo "home=$home"
+  echo "agent=$agent"
   while IFS= read -r o; do echo "origin=$o"; done <<< "$origins"
   while IFS= read -r t; do echo "token=$t"; done <<< "$tokens"
 } > "$tmp"
@@ -141,6 +161,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
       | curl -fsS -o /dev/null -H @- "http://127.0.0.1:$PORT/health" 2>/dev/null; then
     echo "Cato live-logs server is running and starts with your Mac."
     echo "Go back to the viewer and click Live Log."
+    echo "Local AI tools can send research to the viewer with the token in $agent_dir/agent-token."
     echo "To remove it: Settings > Live Logs Service in the viewer, or"
     echo "  sudo bash '$DIR/install.sh' uninstall"
     exit 0

@@ -1,0 +1,33 @@
+{
+  "format": "cato-log-research",
+  "version": 1,
+  "title": "Tunnel drops after sleep",
+  "summary": "The tunnel keepalive expired 4 s after the Mac woke, and the client reconnected 0.6 s later.\nDNS retries afterwards are a side effect, not the cause.",
+  "logs": [
+    {
+      "name": "CatoClient.log",
+      "content": "2026-11-18 10:00:00:000 [AppDelegate:694] [I] [t:1] [p:2] Sleep listener: Application woke up\n2026-11-18 10:00:04:120 [Tunnel:88] [I] [t:1] [p:2] tunnel up\n2026-11-18 10:02:13:441 [Tunnel:91] [E] [t:1] [p:2] keepalive timeout after 4000 ms\n2026-11-18 10:02:14:050 [Tunnel:93] [I] [t:1] [p:2] reconnecting to PoP\n2026-11-18 10:02:15:310 [Dns:12] [W] [t:1] [p:2] dns retry 1\n2026-11-18 10:09:00:000 [Dns:12] [W] [t:1] [p:2] dns retry 2 (outside the incident window)\n"
+    }
+  ],
+  "view": {
+    "range": { "from": "2026-11-18T10:00:00", "to": "2026-11-18T10:05:00" },
+    "search": "keepalive"
+  },
+  "notes": [
+    {
+      "anchor": { "timestamp": "2026-11-18T10:02:13.441", "contains": "keepalive timeout" },
+      "title": "Root cause",
+      "body": "Keepalive expired 4 s after wake; the PoP had already dropped the session.",
+      "severity": "high"
+    },
+    {
+      "anchor": { "line": 4, "contains": "reconnecting" },
+      "title": "Recovery",
+      "severity": "info"
+    }
+  ],
+  "focus": {
+    "anchor": { "timestamp": "2026-11-18T10:02:13.441", "contains": "keepalive timeout" },
+    "highlight": true
+  }
+}

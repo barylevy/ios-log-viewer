@@ -1,0 +1,39 @@
+16/11/26 08:58:00.010 [I] [main      ] [1018:159C] [ClientMain                         :    88] Cato Client 5.17.3.8236 running
+16/11/26 08:58:00.377 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:06.348 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:12.144 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:18.045 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:24.208 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:30.261 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:36.039 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:42.613 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:48.749 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:58:54.667 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:00.935 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:06.208 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:12.834 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:18.011 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:24.838 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:30.335 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:36.418 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:42.694 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:48.380 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 08:59:54.189 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:01.114 [I] [auth      ] [1018:159C] [AuthManager                        :   201] access token renewal scheduled
+16/11/26 09:00:01.220 [E] [auth      ] [1018:159C] [AuthManager                        :   233] refresh token expired (issued 15/11/26 09:00:00, ttl 86400s); cannot renew access token
+16/11/26 09:00:01.231 [E] [comm      ] [1018:159C] [CatodComm                          :   410] POST /auth/renew failed: 401 Unauthorized; request header Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0LXVzZXIifQ.Qk9HVVNfVEVTVF9TSUdOQVRVUkU
+16/11/26 09:00:01.240 [W] [tunnel    ] [1018:15E0] [TunnelManager                      :   512] tunnel disconnect requested reason=auth_failure
+16/11/26 09:00:01.610 [I] [tunnel    ] [1018:15E0] [TunnelManager                      :   530] tunnel state Connected -> Disconnected
+16/11/26 09:00:02.635 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:08.319 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:14.079 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:20.208 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:26.032 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:32.814 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:38.507 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:44.561 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:50.495 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:00:56.064 [W] [dem       ] [1018:17D4] [DEMProbe                           :   301] DEM probe timeout for https://login.microsoftonline.com (3000 ms)
+16/11/26 09:03:12.005 [I] [ui        ] [1018:159C] [LoginDialog                        :    77] user re-authenticated (SSO)
+16/11/26 09:03:12.900 [I] [auth      ] [1018:159C] [AuthManager                        :   180] new refresh token issued, ttl 86400s
+16/11/26 09:03:14.002 [I] [tunnel    ] [1018:15E0] [TunnelManager                      :   530] tunnel state Connecting -> Connected

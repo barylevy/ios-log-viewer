@@ -7,21 +7,40 @@ import type { LiveServerConfig } from '../domain/viewerTypes';
  * endpoint shapes live in one place.
  */
 
-const LIVE_SERVER_PORT = 4000;
+/** Development builds may point at a test server; production always uses 4000. */
+function livePort(): number {
+  const override = Number(import.meta.env.VITE_LIVE_SERVER_PORT);
+  return import.meta.env.DEV && Number.isInteger(override) && override >= 1024 && override <= 65535
+    ? override
+    : 4000;
+}
+const LIVE_SERVER_PORT = livePort();
 const LIVE_SERVER_HTTP = `http://localhost:${LIVE_SERVER_PORT}`;
 export const LIVE_SERVER_WS = `ws://localhost:${LIVE_SERVER_PORT}`;
 
 const TOKEN_KEY = 'liveLogs_pairingToken';
+export const PAIRING_TOKEN_CHANGED = 'liveLogsPairingTokenChanged';
 export function getPairingToken() {
   let token = localStorage.getItem(TOKEN_KEY);
   if (!token) {
     token = crypto.randomUUID();
     localStorage.setItem(TOKEN_KEY, token);
+    window.dispatchEvent(new Event(PAIRING_TOKEN_CHANGED));
   }
   return token;
 }
+/** The pairing token if this browser has one, without creating it. */
+export function readPairingToken(): string | null {
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    return token && /^[A-Za-z0-9-]{16,128}$/.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
 export function setPairingToken(token: string) {
   localStorage.setItem(TOKEN_KEY, token.trim());
+  window.dispatchEvent(new Event(PAIRING_TOKEN_CHANGED));
 }
 export function liveWebSocketProtocols() {
   return ['cato-logs', getPairingToken()];

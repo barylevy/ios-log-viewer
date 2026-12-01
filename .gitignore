@@ -1,6 +1,8 @@
 # Logs
 logs
 *.log
+!/.agents/skills/cato-log-research/evals/*/files/**/*.log
+!/.claude/skills/cato-log-research/evals/*/files/**/*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

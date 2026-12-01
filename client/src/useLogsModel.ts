@@ -9,8 +9,16 @@ import {
   type LogHeaders,
   type LogId,
   type LogRecord,
+  type NoteSeverity,
   type StickyLog,
 } from './domain/logRecord';
+
+export interface ResearchNoteInput {
+  record: LogRecord;
+  title: string;
+  body?: string;
+  severity?: NoteSeverity;
+}
 
 const COMBINED_VIEW = 'Combined Files';
 const EMPTY_LOGS: LogRecord[] = [];
@@ -43,6 +51,7 @@ type Action =
   | { type: 'highlight'; id: LogId | null }
   | { type: 'headers'; headers: FileHeaders }
   | { type: 'bookmarks'; bookmarks: FileBookmarks }
+  | { type: 'add-notes'; fileId: string; notes: readonly ResearchNoteInput[] }
   | { type: 'clear-filters' }
   | { type: 'reset' };
 
@@ -72,15 +81,24 @@ function savedBookmarks(): FileBookmarks {
   const result: FileBookmarks = {};
   for (const [id, value] of Object.entries(readSavedObject('logViewerStickyLogs')).slice(-50)) {
     if (!Array.isArray(value)) continue;
-    result[id] = value.filter((item: unknown): item is StickyLog => {
-      if (!item || typeof item !== 'object') return false;
-      const bookmark = item as Partial<StickyLog>;
-      return (
-        (typeof bookmark.id === 'number' || typeof bookmark.id === 'string') &&
-        typeof bookmark.lineNumber === 'number' &&
-        typeof bookmark.message === 'string'
-      );
-    });
+    result[id] = value
+      .filter((item: unknown): item is StickyLog => {
+        if (!item || typeof item !== 'object') return false;
+        const bookmark = item as Partial<StickyLog>;
+        return (
+          (typeof bookmark.id === 'number' || typeof bookmark.id === 'string') &&
+          typeof bookmark.lineNumber === 'number' &&
+          typeof bookmark.message === 'string'
+        );
+      })
+      .map((bookmark) => {
+        // Drop optional note fields with the wrong type rather than trusting storage.
+        const clean = { ...bookmark };
+        if (typeof clean.note !== 'string') delete clean.note;
+        if (clean.author !== 'ai') delete clean.author;
+        if (typeof clean.severity !== 'string') delete clean.severity;
+        return clean;
+      });
   }
   return result;
 }
@@ -156,6 +174,31 @@ function reduceViewer(state: ViewerState, action: Action): ViewerState {
       return { ...state, headersByFile: action.headers };
     case 'bookmarks':
       return { ...state, bookmarksByFile: action.bookmarks };
+    case 'add-notes': {
+      const entries = [...(state.bookmarksByFile[action.fileId] || [])];
+      for (const { record, title, body, severity } of action.notes) {
+        const note: StickyLog = {
+          id: record.id,
+          lineNumber: record.lineNumber,
+          timestamp: record.timestamp,
+          level: record.level,
+          message: record.message.slice(0, 50),
+          cleanedMessage: record.message,
+          sourceFile: record.sourceFile,
+          title,
+          author: 'ai',
+          ...(body ? { note: body } : {}),
+          ...(severity ? { severity } : {}),
+        };
+        const existing = entries.findIndex((entry) => entry.id === record.id);
+        if (existing >= 0) entries[existing] = note;
+        else entries.push(note);
+      }
+      return {
+        ...state,
+        bookmarksByFile: { ...state.bookmarksByFile, [action.fileId]: entries },
+      };
+    }
     case 'remove-file': {
       const logsByFile = { ...state.logsByFile };
       const headersByFile = { ...state.headersByFile };
@@ -391,6 +434,11 @@ export default function useLogsModel() {
     },
     [state.bookmarksByFile, state.activeFileId],
   );
+  /** Attach AI notes to records of one tab. A note on an already-pinned line replaces its text. */
+  const addResearchNotes = useCallback((fileId: string, notes: readonly ResearchNoteInput[]) => {
+    if (!notes.length) return;
+    dispatch({ type: 'add-notes', fileId, notes });
+  }, []);
   const removeStickyLog = useCallback((id: LogId) => editBookmark(id, null), [editBookmark]);
   const updateStickyLogTitle = useCallback(
     (id: LogId, title: string) => editBookmark(id, title),
@@ -455,6 +503,7 @@ export default function useLogsModel() {
     clearSavedFilters,
     resetModel,
     addStickyLog,
+    addResearchNotes,
     removeStickyLog,
     clearAllStickyLogs,
     updateStickyLogTitle,

@@ -36,6 +36,7 @@ function headerProps(): ComponentProps<typeof LogViewerHeader> {
     onClearFilters: vi.fn(),
     onLiveToggle: vi.fn(),
     onOpenLiveSettings: vi.fn(),
+    onOpenResearchFile: vi.fn(),
   };
 }
 

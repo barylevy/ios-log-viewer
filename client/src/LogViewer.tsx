@@ -44,6 +44,9 @@ import { DEFAULT_COLUMN_ORDER, DEFAULT_VISIBLE_COLUMNS } from './constants';
 import useLiveLogs from './utils/useLiveLogs';
 import useClientLiveLogs, { hasClientLiveLogs } from './utils/useClientLiveLogs';
 import LiveLogsSettings from './components/LiveLogsSettings';
+import ResearchSessionBanner from './components/ResearchSessionBanner';
+import useResearchSession from './useResearchSession';
+import useAgentChannel from './utils/useAgentChannel';
 import {
   checkLiveHealth,
   fetchLiveConfig,
@@ -106,11 +109,13 @@ const LogViewer = () => {
     switchToFile,
     removeLogsForFile,
     addStickyLog,
+    addResearchNotes,
     removeStickyLog,
     clearAllStickyLogs,
     updateStickyLogTitle,
     scrollToLog,
     resetModel,
+    currentFileName,
   } = useLogsModel();
 
   // Pivot time tracking
@@ -582,6 +587,38 @@ const LogViewer = () => {
     [files, switchToFile, requestFileLoad, handleClearTabs],
   );
 
+  // ===== AI RESEARCH SESSIONS =====
+  const showTab = useCallback(
+    (fileId: string) => {
+      const index = files.findIndex((file) => file.id === fileId);
+      if (index >= 0) setActiveFileIndex(index);
+      setShowingCombinedView(false);
+      switchToFile(fileId);
+      // The session chose this tab; stop the after-load "select the first tab"
+      // step from switching away from it.
+      lastSelectedFileCount.current = files.length;
+    },
+    [files, switchToFile],
+  );
+  const research = useResearchSession({
+    files,
+    allFileLogs,
+    filteredLogs,
+    currentFileName,
+    isBusy: isRestoringSession || isAnyFileLoading || prepareFilesCount > 0,
+    isFileLoading,
+    loadFile: handleFileLoad,
+    clearTabs: handleClearTabs,
+    requestFileLoad,
+    showTab,
+    updateFilters,
+    addResearchNotes,
+    setSelectedLog,
+  });
+  const { openSessionFile } = research;
+  // Paired browsers also accept sessions relayed by the local live-logs service.
+  useAgentChannel({ openSession: research.openSession, goto: research.goto });
+
   const headerState = useMemo((): LogHeaders | null => {
     if (!logs.length) return null;
     const file = files[activeFileIndex];
@@ -879,6 +916,16 @@ const LogViewer = () => {
     async (incomingFiles: File[]) => {
       if (!incomingFiles || !incomingFiles.length) return;
 
+      // A dropped or "Open With" .json file is an AI research session, not a log.
+      const sessionFile = incomingFiles.find((file) => /\.json$/i.test(file.name));
+      if (sessionFile) {
+        incomingFiles = incomingFiles.filter((file) => file !== sessionFile);
+        if (!incomingFiles.length) {
+          await openSessionFile(sessionFile);
+          return;
+        }
+      }
+
       beginPreparingFiles();
       try {
         // Expand any incoming .zip / .tar.xz archives in place.
@@ -911,8 +958,9 @@ const LogViewer = () => {
       } finally {
         endPreparingFiles();
       }
+      if (sessionFile) await openSessionFile(sessionFile);
     },
-    [handleFileLoad, handleClearTabs, beginPreparingFiles, endPreparingFiles],
+    [handleFileLoad, handleClearTabs, beginPreparingFiles, endPreparingFiles, openSessionFile],
   );
 
   const handleDrop = useCallback(
@@ -1230,7 +1278,16 @@ const LogViewer = () => {
         isLiveChecking={isLiveChecking}
         onLiveToggle={handleLiveToggle}
         onOpenLiveSettings={() => setShowLiveSettings(true)}
+        onOpenResearchFile={openSessionFile}
       />
+
+      {research.banner && (
+        <ResearchSessionBanner
+          key={`${research.banner.title}\n${research.banner.summary}`}
+          banner={research.banner}
+          onClose={research.dismissBanner}
+        />
+      )}
 
       {/* Main content area */}
       <div className="flex-1 overflow-hidden flex">
