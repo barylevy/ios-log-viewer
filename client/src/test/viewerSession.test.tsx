@@ -36,6 +36,25 @@ beforeEach(async () => {
   });
 });
 
+it('leaves zoom in, zoom out, and reset shortcuts to the browser', async () => {
+  await saveSession({
+    files: [{ id: 'a', name: 'a.log' }],
+    activeFileIndex: 0,
+    showingCombinedView: false,
+    allFileLogs: {
+      a: parseLogContent('2026-10-31 12:00:00:000 [Main:1] [D] [t:1] [p:2] zoom-record'),
+    },
+  });
+  render(<App />);
+  await screen.findByText('zoom-record');
+  const openFiles = screen.getByRole('button', { name: 'Open Files' });
+
+  for (const key of ['+', '-', '0']) {
+    expect(fireEvent.keyDown(openFiles, { key, metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(openFiles, { key, ctrlKey: true })).toBe(true);
+  }
+});
+
 it('restores the selected tab without the initial alphabetical selection overriding it', async () => {
   const makeLogs = (message: string) =>
     parseLogContent(`2026-10-31 12:00:00:000 [Main:1] [D] [t:1] [p:2] ${message}`);

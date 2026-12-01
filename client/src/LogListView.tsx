@@ -110,7 +110,6 @@ import { LOG_LEVEL_MATRIX, CATO_COLORS, DEFAULT_COLUMN_ORDER } from './constants
 import { extractTimeGapFromSearch } from './dateTimeUtils';
 import { cleanMessage } from './utils/logLevelColors';
 import { replaceProcessIdWithType } from './utils/processTypeMapper';
-import useRecordTextScale from './utils/useRecordTextScale';
 
 // Unified column registry. Each entry can render its own header label and
 // body cell. The whole row is laid out as a single flex container; columns
@@ -677,7 +676,6 @@ const LogListView = ({
   isLiveMode = false,
 }: Props) => {
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
-  const recordScale = useRecordTextScale();
   // Refs for each item element to allow focus
   const itemRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
@@ -1482,10 +1480,7 @@ const LogListView = ({
       </div>
 
       {/* React Virtuoso List - NO CUSTOM VIRTUAL SCROLLING! */}
-      <div
-        className="flex-1 log-records"
-        style={{ '--record-scale': recordScale } as CSSProperties}
-      >
+      <div className="flex-1">
         <Virtuoso
           ref={virtuosoRef}
           data={flatLogs}
