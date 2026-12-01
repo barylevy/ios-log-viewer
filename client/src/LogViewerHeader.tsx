@@ -350,6 +350,7 @@ const LogViewerHeader = ({
           <Button
             variant={isLiveConnected ? 'contained' : 'outlined'}
             color="primary"
+            size="medium"
             onClick={onLiveToggle}
             disabled={isLiveChecking}
             title={isLiveConnected ? 'Disconnect live logs' : 'Connect to live logs'}
@@ -371,7 +372,7 @@ const LogViewerHeader = ({
           >
             {isLiveChecking ? 'Connecting…' : isLiveConnected ? 'Stop Live' : 'Live Logs'}
           </Button>
-          <ButtonGroup variant="contained" disableElevation>
+          <ButtonGroup variant="contained" size="medium" disableElevation>
             <Button onClick={handleChooseFiles}>Open Files</Button>
             <Button
               aria-label="Open options"
