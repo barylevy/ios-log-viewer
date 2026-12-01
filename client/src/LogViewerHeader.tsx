@@ -371,20 +371,6 @@ const LogViewerHeader = ({
           >
             {isLiveChecking ? 'Connecting…' : isLiveConnected ? 'Stop Live' : 'Live Logs'}
           </Button>
-          <Button
-            variant="outlined"
-            onClick={onDownloadMerged}
-            disabled={!hasLogs || isDownloadingMerged}
-            startIcon={
-              isDownloadingMerged ? (
-                <CircularProgress size={14} color="inherit" />
-              ) : (
-                <ToolbarIcon name="download" />
-              )
-            }
-          >
-            {isDownloadingMerged ? 'Merging…' : 'Download Merged'}
-          </Button>
           <ButtonGroup variant="contained" disableElevation>
             <Button onClick={handleChooseFiles}>Open Files</Button>
             <Button
@@ -450,6 +436,21 @@ const LogViewerHeader = ({
                 }
               />
             </Box>
+            <MenuItem
+              disabled={!hasLogs || isDownloadingMerged}
+              onClick={() => {
+                setSettingsAnchor(null);
+                onDownloadMerged();
+              }}
+              sx={{ gap: 1 }}
+            >
+              {isDownloadingMerged ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : (
+                <ToolbarIcon name="download" />
+              )}
+              {isDownloadingMerged ? 'Merging…' : 'Download Merged'}
+            </MenuItem>
             <MenuItem
               onClick={() => {
                 onClearFilters();
