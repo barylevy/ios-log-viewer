@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Local-first multi-platform client log viewer",
   "scripts": {
+    "sync:skills": "node scripts/sync-skills.js",
     "dev": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "test": "npm --prefix client run test:run",

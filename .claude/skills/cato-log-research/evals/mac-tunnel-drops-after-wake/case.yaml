@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: mac-tunnel-drops-after-wake
-expected_outcome: |
-  Identifies that after each wake from sleep the tunnel keepalive times out (~4 s after wake) because the PoP session expired during sleep, causing a disconnect and a reconnect within a few seconds; treats DNS failures and the telemetry.json message as side effects/noise. Sends a valid research session to the viewer with notes on the evidence lines (both wake events), a view around the incidents, and focus on the keepalive timeout line, and verifies the viewer reply.
-context:
-  scaffold_script: place-files.sh

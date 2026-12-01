@@ -2,15 +2,15 @@
 /**
  * Copies the live-logs scripts to client/public/ so the in-app setup command
  * downloads the current version, and the cato-logview CLI into the research
- * skill. Run automatically by the client's predev/prebuild scripts.
+ * skill, then generates the Claude skill from .agents. Run automatically by
+ * the client's predev/prebuild scripts.
  */
 
 const fs = require('fs');
 const path = require('path');
 
 const PUBLIC = path.join('client', 'public');
-const SKILL_SCRIPTS = ['.agents', '.claude'].map(root =>
-  path.join(root, 'skills', 'cato-log-research', 'scripts'));
+const SKILL_SCRIPTS = path.join('.agents', 'skills', 'cato-log-research', 'scripts');
 
 // [source in scripts/, destination relative to the repository root]
 const FILES = [
@@ -22,7 +22,7 @@ const FILES = [
   ['package.json', path.join(PUBLIC, 'live-logs-server-package.json')],
   ['cato-logview.js', path.join(PUBLIC, 'cato-logview.js')],
   // The research skill ships the CLI it tells the AI to run.
-  ...SKILL_SCRIPTS.map(destination => ['cato-logview.js', path.join(destination, 'cato-logview.js')]),
+  ['cato-logview.js', path.join(SKILL_SCRIPTS, 'cato-logview.js')],
 ];
 
 for (const [name, destination] of FILES) {
@@ -40,5 +40,14 @@ for (const [name, destination] of FILES) {
   } catch (err) {
     process.exitCode = 1;
     console.error(`[sync-public] Could not copy ${name}: ${err.message}`);
+  }
+}
+
+if (!process.exitCode) {
+  try {
+    require('./sync-skills').syncSkills();
+  } catch (error) {
+    process.exitCode = 1;
+    console.error(`[sync-skills] Could not generate the Claude skill: ${error.message}`);
   }
 }

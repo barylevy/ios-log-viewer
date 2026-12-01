@@ -124,10 +124,11 @@ For development, `CATO_LIVE_LOGS_PORT` moves the Node server, `port=` in the con
 
 ### The `cato-log-research` skill
 
-[`.claude/skills/cato-log-research/`](.claude/skills/cato-log-research/SKILL.md) teaches an AI coding agent this whole workflow: where the Cato logs are on macOS and Windows, how to investigate them, how to write a session (anchors, timestamp conversion for each log format, notes, view, focus), how to send it with the bundled `scripts/cato-logview.js`, how to check the viewer's reply, and how to walk the person through each finding with `goto`. When the service isn't available, it falls back to a session file or a `#research=` link.
+[`.agents/skills/cato-log-research/`](.agents/skills/cato-log-research/SKILL.md) is the canonical skill. It teaches an AI coding agent this whole workflow: where the Cato logs are on macOS and Windows, how to investigate them, how to write a session (anchors, timestamp conversion for each log format, notes, view, focus), how to send it with the bundled `scripts/cato-logview.js`, how to check the viewer's reply, and how to walk the person through each finding with `goto`. When the service isn't available, it falls back to a session file or a `#research=` link.
 
-- Claude Code picks it up from `.claude/skills/`, and Codex from `.agents/skills/`. To use it anywhere, copy or symlink the folder into your agent's user-level skills directory.
-- `scripts/sync-public.js` (run by `predev`/`prebuild`) keeps both skills' copies of the CLI identical to `scripts/cato-logview.js`. Edit only the `scripts/` copy.
+- Codex picks it up from `.agents/skills/`. Run `npm run sync:skills` after cloning to generate `.claude/skills/cato-log-research/` for Claude Code. Development and production builds also generate it automatically. The Claude copy is ignored by Git; edit instructions, references, and evaluation cases only in `.agents/skills/cato-log-research/`.
+- Cursor also discovers the generated `.claude/skills/` copy; no separate Cursor copy is needed.
+- `scripts/sync-public.js` (run by `predev`/`prebuild`) updates the canonical skill's bundled CLI from `scripts/cato-logview.js` before generating the Claude copy. Edit CLI code only in `scripts/cato-logview.js`. Generation removes stale files from the Claude skill directory; other Claude settings and skills are left alone.
 - `evals/` holds test cases: synthetic macOS and Windows incidents with a known root cause, a red herring, and a fake bearer token, plus the checks a good run must pass. They use the layout `claude plugin eval` reads. They need a viewer connected to a relay, so a run sends real sessions.
 
 ## Live logs
